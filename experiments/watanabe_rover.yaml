@@ -1,0 +1,16 @@
+name: Watanabe 2025, two-wheeled 250 g rover with a tail
+about: >
+  Whole rover on the softest FJS-1 bed (Aerospace 12:115, Fig. 8), 10 rpm. Published: mass, wheel size, overall width 190 mm,
+  20 g on the tail at rest. The paper does not say from where it measured sinkage, so only the slip is compared (read from its graph).
+  Assumed: wheels at the outer edges, tail contact 0.14 m behind the axle, a tail plate
+  20 mm wide whose ends curve up, slip counted from the lug tips (the paper does not say which radius it used).
+gravity: 9.81
+soil: loose
+rover:
+  parts:
+    - {name: body, mass: 0.170, inertia: [1.0e-4, 2.0e-4, 2.0e-4]}
+    - {name: left, at: [0, 0.0825, 0], mass: 0.030, shape: {wheel: {radius: 0.050, width: 0.025, cleats: 12, cleat_height: 0.010}}}
+    - {name: right, at: [0, -0.0825, 0], mass: 0.030, shape: {wheel: {radius: 0.050, width: 0.025, cleats: 12, cleat_height: 0.010}}}
+    - {name: tail, at: [-0.14, 0, -0.050], joint: spring, stiffness: 20, damping: 0.1, mass: 0.020, shape: {sled: {length: 0.040, width: 0.020, height: 0.014, rise: 0.010}}}
+motion: {speed: 0.0628, travel: 0.25, seconds: 5.0}
+measured: {kind: rover_slip, slope_deg: [0, 5], slip: [0.22, 0.37]}

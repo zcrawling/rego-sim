@@ -1,0 +1,17 @@
+name: Hurrell 2025, single wheel at fixed slip
+about: Rashid-1 test wheel, 24.5 N, on FJS-1 lunar simulant (Space Sci. Rev. 221:37). Slip counts from the drum radius, as in the paper.
+gravity: 9.81
+soil: medium
+rover:
+  hold: [x, y, roll, pitch, yaw]
+  parts:
+    - {name: rig, mass: 0.4974}
+    - {name: wheel, mass: 2.0, slip_radius: 0.100, shape: {wheel: {radius: 0.100, width: 0.080, cleats: 14, cleat_height: 0.020, cleat_thickness: 0.003}}}
+bed: {length: 0.60, width: 0.16, depth: 0.09}
+motion: {speed: 0.1, travel: 0.32, slip: 0.3}
+sweep: {motion.slip: [0.1, 0.3, 0.5]}
+measured:
+  kind: wheel_at_slip
+  slip: [0.0, 0.083, 0.185, 0.285, 0.388, 0.488]
+  pull: [0.307, 0.330, 0.355, 0.360, 0.387, 0.433]
+  sinkage_moving_mm: [2.3, 6.3, 9.6, 12.1, 15.8, 19.8]

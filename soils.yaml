@@ -1,0 +1,9 @@
+# Soil settings that reproduce measured wheel tests. Every number is a model parameter fitted to those tests, not a laboratory value.
+# dem: grains. d = grain diameter is set by the scene's resolution (coarser than real soil, as in all published wheel-scale DEM).
+# crm: continuum. mu = friction coefficient of the yield law, rho = bulk density [kg/m3].
+medium:  # moderately packed: FJS-1 lunar simulant at 25 % relative density (Hurrell et al. 2025)
+  dem: {shape: 1, mu: 0.35, roll: 0.0, coh: 0.0, rho: 2650, nu: 0.25, restitution: 0.3}
+  crm: {rho: 1700, mu: 0.70, E: 1000000, nu: 0.3, coh: 0.0}
+loose:  # poured without packing: the softest FJS-1 bed of Watanabe et al. 2025
+  dem: {shape: 0, mu: 0.65, roll: 0.15, coh: 0.0, rho: 2650, nu: 0.25, restitution: 0.3}
+  crm: {rho: 1550, mu: 0.70, E: 1000000, nu: 0.3, coh: 0.0}
