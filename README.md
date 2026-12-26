@@ -54,12 +54,12 @@ python3 -m regosim compare outputs/regosim/이름
 | 항목 | 뜻 |
 |---|---|
 | `gravity`, `slope_deg`, `side_slope_deg` | 중력 [m/s²], 오르막 경사 [도], 옆으로 기운 경사 [도]. `motion.speed`가 음수면 후진 |
-| `soil` | `soils.yaml`의 이름. 값을 바꾸려면 `{like: medium, crm: {mu: 0.65}}` |
+| `soil` | `soils.yaml`의 이름. 값을 바꾸려면 `{like: medium, crm: {mu: 0.65}}`, 명령줄에서는 `--set soil.crm.mu=0.65`. CRM의 수치 설정도 같은 자리에서 바꾼다: `viscosity`(인공 점성, 기본 0.2), `search`(이웃 탐색 간격, 2), `surface`(자유 표면 판정값, 2.4), `dt_share`(시간 간격 비율, 0.4). 기본값을 바꾸는 용도가 아니라 결과가 이 값들에 얼마나 달린지 보는 용도다 |
 | `resolution` | 흙 점의 간격 [m]. 비우면 돌기 높이의 절반 (1~10 mm) |
 | `rover.parts` | 첫째가 몸체. 나머지는 `parent`(붙는 곳), `at`(위치), `joint`(`motor`, `spring`, `free`) |
 | `shape` | `wheel`(반지름, 폭, 돌기), `box`, `sled`(끝이 올라간 썰매), `mesh`(STL/OBJ, `scale: 0.001`이면 mm 파일) |
 | `rover.hold` | 시험대처럼 고정할 방향: `x, y, z, roll, pitch, yaw` |
-| `motion` | `speed`(바퀴 둘레 속도), `turn`(회전 [rad/s]), `travel`(갈 거리), `drawbar`(뒤로 끄는 힘 / 무게), `slip`(시험대에서 고정할 미끄럼) |
+| `motion` | `speed`(바퀴 둘레 속도), `turn`(회전 [rad/s]), `travel`(갈 거리), `drawbar`(뒤로 끄는 힘 / 무게), `slip`(시험대에서 고정할 미끄럼), `steady_stop: true`(값이 더 변하지 않으면 `travel` 전에 끝냄. 바퀴가 한 바퀴는 돈 뒤부터) |
 | `sweep` | 값이 다른 로버를 한 흙판에 나란히 놓고 한 번에 계산 |
 | `bed` | 흙판 크기. 비우면 로버에 맞춰 정함 |
 
@@ -75,6 +75,20 @@ python3 -m regosim compare outputs/regosim/이름
 | `sinkage_mm`, `sinkage_moving_mm` | 바퀴 맨 아래가 원래 지면보다 내려간 깊이, 서 있을 때보다 더 내려간 깊이 |
 | `held` | 흙이 떠받친 힘 / 무게. **1에서 2 % 넘게 벗어나면 그 결과를 쓰지 않는다** |
 | `pull_spread` | 뒤쪽 구간을 셋으로 나눈 값들의 차이. 크면 아직 안정되지 않은 것이므로 `travel`을 늘린다 |
+| `steady`, `late` | 주행이 끝날 때 값이 자리를 잡았는지. 바퀴 1/4회전 구간 두 개(끝에서 두 번째와 마지막)의 평균이 `late`이고, 그 차이가 미끄럼 0.03, 견인력 0.02, 침하 0.3 mm 또는 5 % 안이면 `steady`가 참이다(`sim.STEADY`, 정한 값이며 실측 근거는 없음). **`steady`가 거짓인 결과는 너무 짧은 주행의 끝 상태이지 로버와 흙의 성질이 아니다. `travel`을 늘려 다시 돌린다.** 반대로 `steady`가 참이어도 느린 변화는 남아 있을 수 있다: 이 한계로는 바퀴 한 바퀴에 미끄럼 0.1까지의 변화가 통과하며, 논문 실험 넷에 `steady_stop`을 켰을 때 모두 첫 한 바퀴에서 멈췄고 그중 셋은 침하나 미끄럼이 아직 변하고 있었다(2026-12-26). 한계를 다시 정하기 전까지 `steady_stop`은 쓰지 말고 `late`의 두 값을 직접 본다 |
+| `wheel_turns` | 구동 중 바퀴가 돈 횟수 |
+
+논문 실험 전체를 한 번에 돌리고 실측과 견주는 표를 만든다. 꼬리표(TAG)는 시뮬레이터 설정 하나의 이름이다. (`tools/validate.py`는 이 꾸러미 밖의 도구라서 이 폴더만 담은 저장소에는 없다.)
+```bash
+python3 tools/validate.py add base
+```
+```bash
+python3 tools/validate.py add search1 soil.crm.search=1
+```
+```bash
+python3 tools/validate.py table base search1
+```
+표에는 실측, 계산, 오차, 믿기 어려운 계산값의 표시(안정되지 않음, `held` 벗어남), 그리고 실험이 흙 설정의 보정에 쓰였는지 확인에 쓰였는지가 함께 나온다(장면 파일 `measured.role`).
 
 ## 5. 자율주행 시뮬레이터에 연결
 흙을 직접 계산하면 1초 주행에 CRM은 약 2분, DEM은 4분 넘게 걸려, 수백 m 주행에는 쓸 수 없다. 그래서 바퀴 하나를 하중과 미끄럼별로 미리 계산해 표로 만든다.

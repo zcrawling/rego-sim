@@ -3,7 +3,7 @@ about: >
   6 kg rover with two wheels in line, Toyoura sand (J. Field Robotics 29:648, Fig. 10 b). One wheel carries half the rover; the slope is replaced by
   the equal backward pull on level ground (drawbar = tan of the slope), so that all slopes share one bed. Cleat count not published.
 gravity: 9.81
-soil: medium
+soil: toyoura
 resolution: {dem: 0.00375, crm: 0.0025}
 rover:
   hold: [y, roll, pitch, yaw]
@@ -13,4 +13,4 @@ rover:
 bed: {length: 0.50, width: 0.18, depth: 0.07}
 motion: {speed: 0.1, travel: 0.30, seconds: 3.6}
 sweep: {motion.drawbar: [0.0699, 0.1051, 0.1405, 0.1763]}
-measured: {kind: slip_at_drawbar, drawbar: [0.0699, 0.1051, 0.1405, 0.1763, 0.2126], slip: [0.20, 0.30, 0.47, 0.61, 0.74]}
+measured: {kind: slip_at_drawbar, role: {crm: check, dem: check}, drawbar: [0.0699, 0.1051, 0.1405, 0.1763, 0.2126], slip: [0.20, 0.30, 0.47, 0.61, 0.74]}

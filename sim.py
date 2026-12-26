@@ -14,6 +14,26 @@ from . import shapes as sh
 from .scene import Rover, Scene
 
 FRAME = 0.01  # [s] between recorded rows
+# A drive counts as steady when, from one quarter turn of the wheels to the next, the means change by no more than this (sinkage: this or 5 %, whichever is more).
+# The limits are a choice, about the reading error of the published graphs; they are not from a measurement.
+STEADY = {"slip": 0.03, "pull": 0.02, "sinkage_mm": 0.3}
+
+
+def quarter(spin: float, rows: int) -> int:
+    """Recorded rows in a quarter turn of a wheel that turns at spin [rad/s]: long enough to average over the cleats. Without a turning wheel, a quarter of the drive."""
+    return max(2, int(round(0.5 * math.pi / spin / FRAME))) if spin > 1e-6 else max(2, rows // 4)
+
+
+def late(rows: list, k: int, n: int) -> dict[str, list[float]] | None:
+    """Means of rover k over the last n rows but n, and over the last n; None while there are fewer than 2 n rows."""
+    if len(rows) < 2 * n:
+        return None
+    return {q: [float(np.mean([row[k][q] for row in part])) for part in (rows[-2 * n:-n], rows[-n:])] for q in STEADY}
+
+
+def settled(w: dict[str, list[float]] | None) -> bool:
+    """Whether the two means of `late` differ by no more than STEADY."""
+    return w is not None and all(abs(b - a) <= max(STEADY[q], 0.05 * abs(b) if q == "sinkage_mm" else 0.0) for q, (a, b) in w.items())
 
 
 def angles(r: np.ndarray) -> tuple[float, float, float]:
@@ -32,7 +52,7 @@ class Simulation:
         tall = max(float(r.extent()[1][2] - r.extent()[0][2]) for r in scene.rovers)
         self.bed = importlib.import_module(f"regosim.{solver}").Bed(
             scene.soil[solver], scene.gravity_vector, scene.length, scene.width, scene.depth, scene.spacing[solver], scene.pressure, scene.seed, bodies, tall)
-        self.time, self.rows, self.shots = 0.0, [], []
+        self.time, self.rows, self.shots, self.ended_steady = 0.0, [], [], False
 
     def _log(self, text: str) -> None:
         self.say("[%s] %4.0f s  %s" % (self.bed.kind, time.time() - self.t0, text))
@@ -109,6 +129,10 @@ class Simulation:
                           " ".join("%.2f" % self._mean(k, "slip", 0.25) for k in range(len(sc.rovers))), " ".join("%.1f" % self._mean(k, "sinkage_mm", 0.25) for k in range(len(sc.rovers)))))
             if moved >= sc.travel:
                 break
+            if sc.steady_stop and f % 10 == 9 and all(len(self.rows) >= 4 * self._quarter(k) and self.steady(k) for k in range(len(sc.rovers))):
+                self.ended_steady = True
+                self._log("steady after %.2f s: stopped before the end of the way" % (self.time - begin))
+                break
             if any(abs(q) > 1.2 for r in sc.rovers for q in angles(r.mech.rot)[:2]):
                 self._log("a rover has turned over")
                 break
@@ -142,24 +166,54 @@ class Simulation:
         use = self.rows[-max(1, int(len(self.rows) * share)):]
         return float(np.mean([q[rover][key] for q in use]))
 
+    def _quarter(self, k: int) -> int:
+        """Rows in a quarter turn of the fastest wheel of rover k."""
+        r = self.sc.rovers[k]
+        return quarter(float(np.abs(r.motor_speed).max()) if len(r.motor_speed) else 0.0, len(self.rows))
+
+    def late(self, k: int) -> dict[str, list[float]] | None:
+        """Means over the last quarter turn of rover k's wheels but one, and over the last; None while the drive is shorter than the two."""
+        return late(self.rows, k, self._quarter(k))
+
+    def steady(self, k: int) -> bool:
+        """Whether slip, pull and sinkage of rover k have stopped changing (limits: STEADY)."""
+        return settled(self.late(k))
+
     def summary(self) -> dict[str, Any]:
-        """Averages over the second half of the way, by when the wheels have reached their depth."""
+        """Averages over the second half of the way, by when the wheels have reached their depth; over the last two quarter turns if the drive ended by motion.steady_stop.
+
+        `steady` says whether the drive had settled by its end and `late` gives the two means it was judged by. A result that is not steady is the state at the end
+        of a drive that was too short, not a property of rover and soil: drive farther (motion.travel) before quoting it.
+        """
         out = []
         for k, r in enumerate(self.sc.rovers):
-            half = self.rows[len(self.rows) // 2:]
+            if self.ended_steady:
+                half = self.rows[-2 * self._quarter(k):]
+                mean = lambda q, k=k, half=half: float(np.mean([row[k][q] for row in half]))
+            else:
+                half = self.rows[len(self.rows) // 2:]
+                mean = lambda q, k=k: self._mean(k, q)
             span = half[-1][k]["t"] - half[0][k]["t"]
-            one = {**r.label, **{q: round(self._mean(k, q), 4) for q in ("slip", "pull", "held", "torque", "sinkage_mm", "wheel_share")}}
+            one = {**r.label, **{q: round(mean(q), 4) for q in ("slip", "pull", "held", "torque", "sinkage_mm", "wheel_share")}}
+            w = self.late(k)
+            one["steady"] = settled(w)
+            one["late"] = {q: [round(a, 4), round(b, 4)] for q, (a, b) in w.items()} if w else None
+            spin = float(np.abs(r.motor_speed).max()) if len(r.motor_speed) else 0.0
+            one["wheel_turns"] = round(spin * (self.rows[-1][k]["t"] - self.rows[0][k]["t"] + FRAME) / (2 * math.pi), 2)
+            if not one["steady"]:
+                self._log("NOT STEADY %s: %s" % (json.dumps(r.label) if r.label else "", "shorter than half a turn of the wheels" if not w else
+                          ", ".join("%s %.3g -> %.3g" % (q, a, b) for q, (a, b) in w.items()) + " over the last two quarter turns"))
             one["pull_spread"] = round(float(np.std([np.mean([q[k]["pull"] for q in part]) for part in np.array_split(np.array(half, object), 3)])), 4)
             one["speed_mps"] = round((half[-1][k]["x"] - half[0][k]["x"]) / span, 5) if span > 0 else 0.0
             one["moved_m"] = round(self.rows[-1][k]["x"] - self.rest[k][0], 4)
             one["drift_m"] = round(self.rows[-1][k]["y"] - self.rest[k][1], 4)  # + = to the left
-            one["roll_deg"] = round(math.degrees(self._mean(k, "roll")), 2)
+            one["roll_deg"] = round(math.degrees(mean("roll")), 2)
             one["turned_deg"] = round(math.degrees(self.rows[-1][k]["yaw"]), 2)
-            one["pitch_deg"] = round(math.degrees(self._mean(k, "pitch")), 2)
-            one["sinkage_moving_mm"] = round(1e3 * float(self.rest[k][2]) - 1e3 * self._mean(k, "z"), 2)
+            one["pitch_deg"] = round(math.degrees(mean("pitch")), 2)
+            one["sinkage_moving_mm"] = round(1e3 * float(self.rest[k][2]) - 1e3 * mean("z"), 2)
             reach = max(float(np.hypot(v[:, 0], v[:, 2]).max()) for p in r.pieces if p for v, _ in p)
             if sum(p is not None for p in r.pieces) == 1:  # a single wheel in a rig: depth of the cleat circle
-                one["tip_sinkage_mm"] = round(1e3 * (self.top + reach - self._mean(k, "z")), 2)
+                one["tip_sinkage_mm"] = round(1e3 * (self.top + reach - mean("z")), 2)
             one["part_sinkage_mm"] = {n: round(float(np.mean([q[k]["parts"][n]["sinkage_mm"] for q in half])), 2) for n in half[0][k]["parts"]}
             out.append(one)
         return {"scene": self.sc.name, "solver": self.bed.kind, "soil": self.sc.soil_name, "soil_values": self.bed.c, "gravity": self.sc.gravity,

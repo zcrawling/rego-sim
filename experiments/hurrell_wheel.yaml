@@ -12,6 +12,7 @@ motion: {speed: 0.1, travel: 0.32, slip: 0.3}
 sweep: {motion.slip: [0.1, 0.3, 0.5]}
 measured:
   kind: wheel_at_slip
+  role: {crm: fitted, dem: fitted}  # crm mu 0.70 and the dem medium grains were chosen with this test
   slip: [0.0, 0.083, 0.185, 0.285, 0.388, 0.488]
   pull: [0.307, 0.330, 0.355, 0.360, 0.387, 0.433]
   sinkage_moving_mm: [2.3, 6.3, 9.6, 12.1, 15.8, 19.8]

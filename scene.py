@@ -17,7 +17,7 @@ from .mechanism import DOFS, Mechanism, Part, turn
 HERE = Path(__file__).resolve().parent
 TOP = {"name", "about", "gravity", "slope_deg", "side_slope_deg", "soil", "resolution", "couple_s", "bed", "rover", "motion", "sweep", "seed", "measured", "solver"}
 PART = {"name", "parent", "joint", "at", "axis", "mass", "com", "inertia", "shape", "stiffness", "damping", "rest_angle_deg", "torque_max", "speed_factor", "slip_radius"}
-MOTION = {"speed", "rim_speed", "slip", "turn", "travel", "seconds", "drawbar"}
+MOTION = {"speed", "rim_speed", "slip", "turn", "travel", "seconds", "drawbar", "steady_stop"}
 
 
 class SceneError(ValueError):
@@ -71,6 +71,7 @@ class Scene:
     pressure: float = 1000.0
     side_slope: float = 0.0  # [rad], the ground rises to the left
     ahead: int = 1  # -1: the rover backs up
+    steady_stop: bool = False  # end the drive once slip, pull and sinkage have stopped changing (sim.STEADY); travel and seconds stay the upper limits
 
     @property
     def gravity_vector(self) -> np.ndarray:
@@ -98,6 +99,8 @@ def read(path: str | Path, changes: dict[str, Any] | None = None) -> dict:
         except yaml.YAMLError as e:
             raise SceneError(f"not a valid YAML file: {e}") from None
     for k, v in (changes or {}).items():
+        if k.startswith("soil.") and isinstance(d.get("soil"), str):
+            d["soil"] = {"like": d["soil"]}  # so that --set soil.crm.mu=0.6 also works on a scene that only names its soil
         set_deep(d, k, v)
     return d
 
@@ -164,7 +167,7 @@ def build(d: dict, folder: Path) -> Scene:
     foot = sum(w["width"] * 0.5 * w["radius"] for w in wheels) / len(lanes) or 0.3 * (hi[0] - lo[0]) * (hi[1] - lo[1])
     return Scene(d.get("name", "scene"), g, slope, soil, name, spacing, float(d.get("couple_s", 5e-4)), length, lane * len(lanes), depth, lanes, start,
                  travel, float(motion.get("seconds") or 1.6 * travel / max(speed, 1e-3)), int(d.get("seed", 1)), d.get("measured") or {},
-                 r.mech.total_mass * g / foot, math.radians(float(d.get("side_slope_deg", 0.0))), ahead)
+                 r.mech.total_mass * g / foot, math.radians(float(d.get("side_slope_deg", 0.0))), ahead, bool(motion.get("steady_stop", False)))
 
 
 def soils() -> dict[str, dict]:

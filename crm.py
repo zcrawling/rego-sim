@@ -17,7 +17,10 @@ class Bed:
                  bodies: list[tuple[list[sh.Piece], np.ndarray | None]], tall: float):
         import pychrono as ch
         import pychrono.fsi as fsi
-        c = {"viscosity": 0.2, "dt_share": 0.4, "search": 2, **soil}
+        # Numerical settings; a scene can change them like soil values (soil: {like: medium, crm: {surface: 2.2}}) to see how much a result depends on them.
+        # viscosity: artificial viscosity. dt_share: time step as a share of spacing / sound speed. search: steps between neighbour searches.
+        # surface: free_surface_threshold; points with less neighbourhood than this count as surface and carry no stress.
+        c = {"viscosity": 0.2, "dt_share": 0.4, "search": 2, "surface": 2.4, **soil}
         self.ch, self.c, h = ch, c, spacing
         self.system = ch.ChSystemSMC()
         p = self.problem = fsi.ChFsiProblemCartesian(h, self.system)
@@ -38,7 +41,7 @@ class Bed:
         q.integration_scheme = fsi.IntegrationScheme_RK2
         q.viscosity_method, q.artificial_viscosity = fsi.ViscosityMethod_ARTIFICIAL_BILATERAL, c["viscosity"]
         q.boundary_method = fsi.BoundaryMethod_ADAMI
-        q.free_surface_threshold = 2.4
+        q.free_surface_threshold = c["surface"]
         q.use_delta_sph = False
         q.num_proximity_search_steps = int(c["search"])
         p.SetSPHParameters(q)
