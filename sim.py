@@ -36,6 +36,34 @@ def settled(w: dict[str, list[float]] | None) -> bool:
     return w is not None and all(abs(b - a) <= max(STEADY[q], 0.05 * abs(b) if q == "sinkage_mm" else 0.0) for q, (a, b) in w.items())
 
 
+def slip_of(rim: float, ahead: float) -> float:
+    """Slip of a wheel whose rim runs at `rim` while the wheel travels at `ahead` [m/s]."""
+    return math.copysign(1.0, rim) * (rim - ahead) / max(abs(rim), abs(ahead), 1e-6)
+
+
+def slip_from(slip: float, used: float, other: float) -> float:
+    """The slip counted from the radius `other`, given the slip counted from the radius `used`."""
+    way = ((1.0 - slip) if slip >= 0 else 1.0 / (1.0 + slip)) * used / other  # way travelled / way the rim of radius `other` has rolled
+    return 1.0 - way if way <= 1 else 1.0 / way - 1.0
+
+
+def radii(r: Rover, i: int) -> tuple[float, float]:
+    """Drum radius and cleat-tip radius of part i. A published slip is counted from one of them and papers do not always say which, so results give both.
+    A part that is not a wheel given by its dimensions has only the radius its scene counts slip from."""
+    w = (r.specs[i].get("shape") or {}).get("wheel")
+    return (float(w["radius"]), float(w["radius"]) + float(w.get("cleat_height", 0.0))) if w else (r.slip_radius[i],) * 2
+
+
+def forces(rows: list, k: int, driven: list[str], weight: float, ahead: int = 1) -> dict[str, Any]:
+    """Means over `rows` for rover k, each divided by the weight: thrust = force along the way on the driven wheels, drag = force against the way on the other
+    parts (a tail, a body that touches the soil), drag_load = what those other parts carry, part_force = [along the way, up] of every part.
+    On level ground thrust = drag: a rover that pulls nothing slips as much as its wheels need to make up for the drag of what it trails."""
+    f = {n: np.mean([row[k]["parts"][n]["force"] for row in rows], axis=0) / weight for n in rows[0][k]["parts"]}
+    rest = [n for n in f if n not in driven]
+    return {"thrust": round(float(sum(ahead * f[n][0] for n in f if n in driven)), 4), "drag": round(float(sum(-ahead * f[n][0] for n in rest)), 4),
+            "drag_load": round(float(sum(f[n][2] for n in rest)), 4), "part_force": {n: [round(float(ahead * v[0]), 4), round(float(v[2]), 4)] for n, v in f.items()}}
+
+
 def angles(r: np.ndarray) -> tuple[float, float, float]:
     """roll, pitch (+ = nose down), yaw [rad]"""
     return math.atan2(r[2, 1], r[2, 2]), math.asin(max(-1.0, min(1.0, -r[2, 0]))), math.atan2(r[1, 0], r[0, 0])
@@ -148,15 +176,15 @@ class Simulation:
         speeds = m.velocities()
         for i, b in enumerate(m.parts[1:], 1):
             if b.joint == "motor":
-                rim = m.speed[5 + i] * r.slip_radius[i]
-                ahead = float(speeds[i][0] @ m.rot[:, 0])
-                motors[b.name] = {"slip": math.copysign(1.0, rim) * (rim - ahead) / max(abs(rim), abs(ahead), 1e-6), "torque": float(m.motor_torque[i - 1])}
+                spin, ahead = float(m.speed[5 + i]), float(speeds[i][0] @ m.rot[:, 0])
+                motors[b.name] = {"slip": slip_of(spin * r.slip_radius[i], ahead), "torque": float(m.motor_torque[i - 1]),
+                                  **{q: slip_of(spin * a, ahead) for q, a in zip(("slip_rim", "slip_tip"), radii(r, i))}}
         depth = self.sinkage(r)
         driven = [depth[k] for k in motors if k in depth] or list(depth.values())
         weight = -m.total_mass * float(self.sc.gravity_vector[2])
         wheels = [i for i, b in enumerate(m.parts) if b.name in motors] or list(range(len(m.parts)))
         return {"t": self.time, "x": float(m.pos[0]), "y": float(m.pos[1]), "z": float(m.pos[2]), "roll": roll_pitch_yaw[0], "pitch": roll_pitch_yaw[1],
-                "yaw": roll_pitch_yaw[2], "speed": v, "slip": float(np.mean([q["slip"] for q in motors.values()])) if motors else 0.0,
+                "yaw": roll_pitch_yaw[2], "speed": v, **{s: float(np.mean([q[s] for q in motors.values()])) if motors else 0.0 for s in ("slip", "slip_rim", "slip_tip")},
                 "sinkage_mm": 1e3 * float(np.mean(driven)), "pull": float(forces[:, 0].sum() / weight), "held": float(forces[:, 2].sum() / weight),
                 "torque": float(np.sum([q["torque"] for q in motors.values()])), "wheel_share": float(forces[wheels, 2].sum() / weight),
                 "parts": {b.name: {"force": forces[i, :3].round(5).tolist(), "sinkage_mm": round(1e3 * depth[b.name], 2),
@@ -184,6 +212,8 @@ class Simulation:
 
         `steady` says whether the drive had settled by its end and `late` gives the two means it was judged by. A result that is not steady is the state at the end
         of a drive that was too short, not a property of rover and soil: drive farther (motion.travel) before quoting it.
+        `slip` is counted from the radius the scene names (slip_radius; the cleat tips if it names none), `slip_rim` from the drum and `slip_tip` from the cleat tips.
+        `thrust`, `drag`, `drag_load` and `part_force` say which part makes and which part costs the pull: see `forces`.
         """
         out = []
         for k, r in enumerate(self.sc.rovers):
@@ -194,7 +224,8 @@ class Simulation:
                 half = self.rows[len(self.rows) // 2:]
                 mean = lambda q, k=k: self._mean(k, q)
             span = half[-1][k]["t"] - half[0][k]["t"]
-            one = {**r.label, **{q: round(mean(q), 4) for q in ("slip", "pull", "held", "torque", "sinkage_mm", "wheel_share")}}
+            one = {**r.label, **{q: round(mean(q), 4) for q in ("slip", "slip_rim", "slip_tip", "pull", "held", "torque", "sinkage_mm", "wheel_share")}}
+            one.update(forces(half, k, [b.name for b in r.mech.parts[1:] if b.joint == "motor"], -r.mech.total_mass * float(self.sc.gravity_vector[2]), self.sc.ahead))
             w = self.late(k)
             one["steady"] = settled(w)
             one["late"] = {q: [round(a, 4), round(b, 4)] for q, (a, b) in w.items()} if w else None

@@ -1,4 +1,4 @@
-"""Soil as a continuum carried by moving points (SPH): Chrono's CRM. Same interface as dem.py. The surface is at height 0."""
+"""Soil as a continuum carried by moving points (SPH): Chrono's CRM. Same interface as dem.py. The surface (top layer of points) is at height 0."""
 from __future__ import annotations
 
 import math
@@ -7,6 +7,11 @@ import numpy as np
 
 from . import shapes as sh
 from .mechanism import quaternion
+
+
+def layers(depth: float, h: float) -> int:
+    """Spacings between the bottom and the top layer of soil points that Chrono lays in a box `depth` deep: it rounds to whole spacings (ChFsiProblemCartesian::Construct)."""
+    return max(1, math.floor(depth / h + 0.5))
 
 
 class Bed:
@@ -22,6 +27,9 @@ class Bed:
         # surface: free_surface_threshold; points with less neighbourhood than this count as surface and carry no stress.
         c = {"viscosity": 0.2, "dt_share": 0.4, "search": 2, "surface": 2.4, **soil}
         self.ch, self.c, h = ch, c, spacing
+        # The bed is as deep as its layers of points: the bottom moves by less than half a spacing so that the top layer lies at height 0, from where sinkage
+        # is counted. With the depth as given, a bed of 54 mm at 2.5 mm had its top layer at +1 mm, and every sinkage came out 1 mm too small.
+        depth = layers(depth, h) * h
         self.system = ch.ChSystemSMC()
         p = self.problem = fsi.ChFsiProblemCartesian(h, self.system)
         self.dt = c["dt_share"] * h / math.sqrt(c["E"] / c["rho"])
@@ -73,7 +81,12 @@ class Bed:
         p.Initialize()
         self.system.SetGravitationalAcceleration(ch.ChVector3d(0, 0, 0))
         self.sums = np.zeros((len(self.bodies), 2, 3))
-        return 0.0
+        try:  # where the top layer really lies: 0 by the depth chosen above, unless Chrono lays its points differently one day
+            top = float(self.points()[:, 2].max())
+        except Exception:
+            top = 0.0
+        self.top = top if abs(top) < h else 0.0
+        return self.top
 
     peak = 0.0
 
@@ -101,4 +114,5 @@ class Bed:
         return np.asarray(self.problem.GetFluidSystemSPH().GetParticlePositionsNumpy(), np.float32)[:n, :3]
 
     def about(self) -> dict:
-        return {"points": self.problem.GetNumSPHParticles(), "spacing_mm": round(1e3 * self.h, 2), "step_s": self.dt}
+        return {"points": self.problem.GetNumSPHParticles(), "spacing_mm": round(1e3 * self.h, 2), "step_s": self.dt, "depth_mm": round(1e3 * self.size[2], 3),
+                "surface_mm": round(1e3 * getattr(self, "top", 0.0), 3)}  # height of the top layer of points; sinkage is counted from it
